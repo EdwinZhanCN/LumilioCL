@@ -188,7 +188,9 @@ impl VersionSwitch {
     pub(super) fn ask_changelog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((source, project, version)) = self.changelog_wanted() {
             let _ = self.parent.update(cx, |view, cx| {
-                view.send(
+                // A changelog read has no write completion to clear the
+                // page's busy state. Do not take the write lock for it.
+                (view.handler)(
                     InstanceIntent::LoadChangelog {
                         source,
                         project,

@@ -415,19 +415,18 @@ fn a_changelog_given_one_at_a_time_is_asked_for_and_shown(cx: &mut TestAppContex
     let mut quiet = known_version("v1", "3.0.10", "26.3");
     quiet.changelog = String::new();
     quiet.changelog_format = lumilio_core::TextFormat::Html;
+    let mut next = known_version("v2", "3.0.11", "26.3");
+    next.changelog.clear();
+    let versions = vec![quiet, next];
     let wanted = view.update(cx, |view, cx| {
-        view.versions_arrived("P", Ok(vec![quiet]), cx)
+        view.versions_arrived("P", Ok(versions.clone()), cx)
     });
     assert_eq!(
         wanted,
         Some(("lumilio.curseforge".into(), "P".into(), "v1".into())),
         "the chosen version's changelog is asked for"
     );
-    let again = view.update(cx, |view, cx| {
-        let mut quiet = known_version("v1", "3.0.10", "26.3");
-        quiet.changelog = String::new();
-        view.versions_arrived("P", Ok(vec![quiet]), cx)
-    });
+    let again = view.update(cx, |view, cx| view.versions_arrived("P", Ok(versions), cx));
     assert_eq!(again, None, "once");
     cx.run_until_parked();
     assert!(
@@ -439,4 +438,27 @@ fn a_changelog_given_one_at_a_time_is_asked_for_and_shown(cx: &mut TestAppContex
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("switch-changelog-text").is_some());
+
+    click(cx, "switch-version-1");
+    assert_eq!(
+        seen.borrow().last(),
+        Some(&InstanceIntent::LoadChangelog {
+            source: "lumilio.curseforge".into(),
+            project: "P".into(),
+            version: "v2".into(),
+        })
+    );
+    // The selected version's changelog is still in flight. The actual write
+    // must reach the handler instead of leaving the switch spinner stuck.
+    click(cx, "switch-commit");
+    assert_eq!(
+        seen.borrow().last(),
+        Some(&InstanceIntent::SwitchContent {
+            kind: ProjectKind::Mod,
+            file_name: "apple.jar".into(),
+            source: "lumilio.curseforge".into(),
+            project: "P".into(),
+            version_id: "v2".into(),
+        })
+    );
 }
