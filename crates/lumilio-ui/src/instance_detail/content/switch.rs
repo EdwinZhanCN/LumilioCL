@@ -188,7 +188,9 @@ impl VersionSwitch {
     pub(super) fn ask_changelog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((source, project, version)) = self.changelog_wanted() {
             let _ = self.parent.update(cx, |view, cx| {
-                view.send(
+                // A changelog read has no write completion to clear the
+                // page's busy state. Do not take the write lock for it.
+                (view.handler)(
                     InstanceIntent::LoadChangelog {
                         source,
                         project,
@@ -317,19 +319,19 @@ impl VersionSwitch {
         let differs = chosen
             .as_ref()
             .is_some_and(|version| version.id != this.target.current);
-        let label = match &chosen {
-            Some(version) if differs => {
-                tr!(
-                    "instance-content-switch-to",
-                    version = version.number.as_str()
-                )
-            }
-            _ => tr!("project-switch-version").to_owned(),
-        };
+        // The action key cannot shrink. Keep its label short; the target
+        // version is in the details and remains available in the tooltip.
+        let target_hint = chosen.as_ref().filter(|_| differs).map(|version| {
+            tr!(
+                "instance-content-switch-to",
+                version = version.number.as_str()
+            )
+        });
         let weak = entity.downgrade();
         let commit = theme::clickable(
             Key::new("switch-commit")
-                .label(label)
+                .label(tr!("project-switch-version"))
+                .when_some(target_hint, Key::tooltip)
                 .primary()
                 .loading(busy)
                 .disabled(busy || !differs)
@@ -366,6 +368,7 @@ impl VersionSwitch {
                     .child(
                         div()
                             .flex_1()
+                            .min_w_0()
                             .text_xs()
                             .text_color(colors.muted)
                             .child(tr!("instance-content-switch-note")),
@@ -522,17 +525,25 @@ impl Render for VersionSwitch {
                     .gap_2()
                     .child(
                         h_flex()
+                            .w_full()
+                            .min_w_0()
                             .gap_2()
                             .items_center()
                             .child(
-                                div()
+                                kit::middle_line("switch-version-heading", version.number.clone())
+                                    .debug_selector(|| "switch-version-heading".into())
+                                    .flex_1()
                                     .text_base()
-                                    .font_semibold()
-                                    .child(version.number.clone()),
+                                    .font_semibold(),
                             )
                             .child(kit::chip(channel_label(version.channel), None, colors))
-                            .child(div().flex_1())
-                            .child(div().text_xs().text_color(colors.muted).child(date)),
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .text_xs()
+                                    .text_color(colors.muted)
+                                    .child(date),
+                            ),
                     )
                     .child(
                         div()

@@ -380,6 +380,59 @@ fn files_only_the_website_hands_out_are_listed_with_a_way_to_add_them(cx: &mut T
 }
 
 #[gpui::test]
+fn a_long_version_keeps_the_switch_dialog_title_and_button_inside(cx: &mut TestAppContext) {
+    let (view, cx) = rooted(cx, Rc::default());
+    let mut fabric = record();
+    fabric.loader = lumilio_core::Loader::Fabric;
+    fabric.game_version = "26.1.2".into();
+    let number = "The Twilight Forest - Fabric - MC 26.1.2 - 4.9.842 / Long build label from the content source";
+    let next = known_version("v2", number, "26.1.2");
+    let mut list = listed(vec![item("twilightforest.jar", true)]);
+    list.entries[0].source = Some(lumilio_core::ContentSource {
+        source: lumilio_core::DEFAULT_SOURCE.into(),
+        source_name: "Modrinth".into(),
+        page_url: String::new(),
+        project_id: "P".into(),
+        slug: "twilightforest".into(),
+        title: "The Twilight Forest".into(),
+        author: None,
+        icon_url: None,
+        version_id: "v1".into(),
+        version_number: "4.9.800".into(),
+    });
+    list.entries[0].update = Some(next.clone());
+    cx.simulate_resize(gpui::size(gpui::px(1080.), gpui::px(720.)));
+    view.update(cx, |view, cx| {
+        view.loaded(Ok((fabric, LauncherSettings::default())), cx);
+        view.select_tab(TAB_CONTENT, cx);
+        view.arrived(Arrived::Content(ProjectKind::Mod, Ok(list)), cx);
+    });
+    click(cx, "content-switch-version-0");
+    view.update(cx, |view, cx| {
+        view.versions_arrived(
+            "P",
+            Ok(vec![next, known_version("v1", "4.9.800", "26.1.2")]),
+            cx,
+        );
+    });
+    for width in [1080., 720.] {
+        cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(720.)));
+        cx.run_until_parked();
+        // Ensure both the mounted dialog and its new layout have painted.
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let dialog = cx.debug_bounds("dialog-0").expect("switch dialog");
+        for selector in ["switch-commit", "switch-version-heading"] {
+            let element = cx.debug_bounds(selector).expect(selector);
+            assert!(
+                element.left() >= dialog.left() && element.right() <= dialog.right(),
+                "{selector} overflows the switch dialog at {width}px: {element:?} / {dialog:?}"
+            );
+        }
+    }
+}
+
+#[gpui::test]
 fn a_changelog_given_one_at_a_time_is_asked_for_and_shown(cx: &mut TestAppContext) {
     let seen: Rc<RefCell<Vec<InstanceIntent>>> = Rc::default();
     let (view, cx) = rooted(cx, seen.clone());
@@ -415,19 +468,18 @@ fn a_changelog_given_one_at_a_time_is_asked_for_and_shown(cx: &mut TestAppContex
     let mut quiet = known_version("v1", "3.0.10", "26.3");
     quiet.changelog = String::new();
     quiet.changelog_format = lumilio_core::TextFormat::Html;
+    let mut next = known_version("v2", "3.0.11", "26.3");
+    next.changelog.clear();
+    let versions = vec![quiet, next];
     let wanted = view.update(cx, |view, cx| {
-        view.versions_arrived("P", Ok(vec![quiet]), cx)
+        view.versions_arrived("P", Ok(versions.clone()), cx)
     });
     assert_eq!(
         wanted,
         Some(("lumilio.curseforge".into(), "P".into(), "v1".into())),
         "the chosen version's changelog is asked for"
     );
-    let again = view.update(cx, |view, cx| {
-        let mut quiet = known_version("v1", "3.0.10", "26.3");
-        quiet.changelog = String::new();
-        view.versions_arrived("P", Ok(vec![quiet]), cx)
-    });
+    let again = view.update(cx, |view, cx| view.versions_arrived("P", Ok(versions), cx));
     assert_eq!(again, None, "once");
     cx.run_until_parked();
     assert!(
@@ -439,4 +491,27 @@ fn a_changelog_given_one_at_a_time_is_asked_for_and_shown(cx: &mut TestAppContex
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("switch-changelog-text").is_some());
+
+    click(cx, "switch-version-1");
+    assert_eq!(
+        seen.borrow().last(),
+        Some(&InstanceIntent::LoadChangelog {
+            source: "lumilio.curseforge".into(),
+            project: "P".into(),
+            version: "v2".into(),
+        })
+    );
+    // The selected version's changelog is still in flight. The actual write
+    // must reach the handler instead of leaving the switch spinner stuck.
+    click(cx, "switch-commit");
+    assert_eq!(
+        seen.borrow().last(),
+        Some(&InstanceIntent::SwitchContent {
+            kind: ProjectKind::Mod,
+            file_name: "apple.jar".into(),
+            source: "lumilio.curseforge".into(),
+            project: "P".into(),
+            version_id: "v2".into(),
+        })
+    );
 }
