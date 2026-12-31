@@ -483,7 +483,7 @@ fn detail_frame_cost_of_a_long_description(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_project_opened_after_installed_is_known_sees_what_the_game_has(cx: &mut TestAppContext) {
-    use lumilio_core::{InstanceRecord, InstanceSettings, InstalledProject};
+    use lumilio_core::{InstalledProject, InstanceRecord, InstanceSettings};
 
     use crate::features::discover::Discover;
     use crate::features::discover::model::{DiscoverQuery, SearchStatus};
@@ -506,7 +506,12 @@ fn a_project_opened_after_installed_is_known_sees_what_the_game_has(cx: &mut Tes
             settings: InstanceSettings::default(),
             source_project: None,
         };
-        page.set_inputs(vec![library_card(&record, 1)], Some("fab".into()), false, cx);
+        page.set_inputs(
+            vec![library_card(&record, 1)],
+            Some("fab".into()),
+            false,
+            cx,
+        );
         page.edit_state(
             |state| {
                 state.query = DiscoverQuery::new(ProjectKind::Mod);
