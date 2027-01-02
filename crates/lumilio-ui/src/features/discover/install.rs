@@ -103,6 +103,10 @@ impl Discover {
             view.set_translation_enabled(translation, cx);
         });
         self.details.push((view.downgrade(), slug.clone()));
+        // A detail opened after the target game's installed list was already
+        // read would otherwise keep an empty map until something else changed
+        // the page, and still offer "Install into …" for a project the game has.
+        self.state_changed(cx);
         let opened = OpenedProject {
             view: view.clone(),
             kind,

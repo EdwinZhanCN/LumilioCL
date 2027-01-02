@@ -480,3 +480,66 @@ fn detail_frame_cost_of_a_long_description(cx: &mut TestAppContext) {
         start.elapsed() / frames
     );
 }
+
+#[gpui::test]
+fn a_project_opened_after_installed_is_known_sees_what_the_game_has(cx: &mut TestAppContext) {
+    use lumilio_core::{InstalledProject, InstanceRecord, InstanceSettings};
+
+    use crate::features::discover::Discover;
+    use crate::features::discover::model::{DiscoverQuery, SearchStatus};
+    use crate::live::library_card;
+
+    cx.update(gpui_component::init);
+    let (page, cx) = cx.add_window_view(|_, _| Discover::new(None));
+    page.update(cx, |page, cx| {
+        let record = InstanceRecord {
+            id: "fab".into(),
+            name: "fab".into(),
+            game_version: "1.21.1".into(),
+            loader: Loader::Fabric,
+            loader_version: None,
+            favorite: false,
+            created_at: 1,
+            last_played: None,
+            play_seconds: 0,
+            installed: false,
+            settings: InstanceSettings::default(),
+            source_project: None,
+        };
+        page.set_inputs(
+            vec![library_card(&record, 1)],
+            Some("fab".into()),
+            false,
+            cx,
+        );
+        page.edit_state(
+            |state| {
+                state.query = DiscoverQuery::new(ProjectKind::Mod);
+                state.search = SearchStatus::Done { total: 0 };
+                state.installed.insert(
+                    "P".into(),
+                    InstalledProject {
+                        file_name: "cool.jar".into(),
+                        version_id: "v1".into(),
+                        update: None,
+                    },
+                );
+            },
+            cx,
+        );
+    });
+    let opened = page.update(cx, |page, cx| {
+        page.open_project(
+            ProjectKind::Mod,
+            lumilio_core::DEFAULT_SOURCE.into(),
+            "cool".into(),
+            cx,
+        )
+    });
+    opened.view.read_with(cx, |view, _| {
+        assert!(
+            view.installed.contains_key("P"),
+            "a detail opened after the installed list was read should know the game already has the project"
+        );
+    });
+}
