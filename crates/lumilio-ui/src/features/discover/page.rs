@@ -219,7 +219,6 @@ impl Discover {
             name: card.name.clone(),
             game_version: card.game_version.clone(),
             loader: card.loader,
-            from_game: self.state.browsing_for.as_deref() == Some(card.id.as_str()),
         })
     }
 

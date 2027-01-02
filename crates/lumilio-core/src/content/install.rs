@@ -438,6 +438,56 @@ impl<T: Transport + Clone> Content<T> {
         version_id: &str,
         cancel: CancellationToken,
     ) -> Result<String, ServiceError> {
+        self.replace_content(
+            instance_id,
+            kind,
+            file_name,
+            source,
+            project,
+            version_id,
+            cancel,
+            false,
+        )
+        .await
+    }
+
+    /// Downloads the installed version again, even when the current file is intact.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn reinstall_content(
+        &self,
+        instance_id: &str,
+        kind: ProjectKind,
+        file_name: &str,
+        source: &str,
+        project: &str,
+        version_id: &str,
+        cancel: CancellationToken,
+    ) -> Result<String, ServiceError> {
+        self.replace_content(
+            instance_id,
+            kind,
+            file_name,
+            source,
+            project,
+            version_id,
+            cancel,
+            true,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn replace_content(
+        &self,
+        instance_id: &str,
+        kind: ProjectKind,
+        file_name: &str,
+        source: &str,
+        project: &str,
+        version_id: &str,
+        cancel: CancellationToken,
+        reinstall: bool,
+    ) -> Result<String, ServiceError> {
         let _lease = self.instances.reserve(instance_id)?;
         self.instances.record(instance_id).await?;
         let task = self
@@ -451,13 +501,24 @@ impl<T: Transport + Clone> Content<T> {
                 Some(instance_id.to_owned()),
                 Some(&cancel),
             )
-            .retrying(RetryAction::SwitchContent {
-                instance: instance_id.to_owned(),
-                kind,
-                file_name: file_name.to_owned(),
-                source: source.to_owned(),
-                project: project.to_owned(),
-                version_id: version_id.to_owned(),
+            .retrying(if reinstall {
+                RetryAction::ReinstallContent {
+                    instance: instance_id.to_owned(),
+                    kind,
+                    file_name: file_name.to_owned(),
+                    source: source.to_owned(),
+                    project: project.to_owned(),
+                    version_id: version_id.to_owned(),
+                }
+            } else {
+                RetryAction::SwitchContent {
+                    instance: instance_id.to_owned(),
+                    kind,
+                    file_name: file_name.to_owned(),
+                    source: source.to_owned(),
+                    project: project.to_owned(),
+                    version_id: version_id.to_owned(),
+                }
             });
         let result = self
             .switch_inner(
@@ -469,6 +530,7 @@ impl<T: Transport + Clone> Content<T> {
                 project,
                 version_id,
                 cancel,
+                reinstall,
             )
             .await;
         self.tasks.end(task, &result);
@@ -486,6 +548,7 @@ impl<T: Transport + Clone> Content<T> {
         project: &str,
         version_id: &str,
         cancel: CancellationToken,
+        reinstall: bool,
     ) -> Result<String, ServiceError> {
         let chain = read_unless_cancelled(&cancel, self.network.chain()).await?;
         let client = read_unless_cancelled(&cancel, self.content_client(source)).await?;
@@ -539,7 +602,9 @@ impl<T: Transport + Clone> Content<T> {
             .metered(
                 task,
                 engine.subscribe(),
-                crate::content::updates::apply(&engine, &update, &game_dir, sources, cancel),
+                crate::content::updates::apply_with_refresh(
+                    &engine, &update, &game_dir, sources, cancel, reinstall,
+                ),
             )
             .await
             .map_err(|error| ServiceError::Install(error.to_string()))?;

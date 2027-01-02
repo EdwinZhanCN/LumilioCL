@@ -146,7 +146,23 @@ pub async fn apply<T: Transport>(
     sources: Vec<String>,
     cancel: CancellationToken,
 ) -> Result<String, UpdateError> {
-    let request = install_request(update.kind, &update.latest, game_dir, sources)?;
+    apply_with_refresh(engine, update, game_dir, sources, cancel, false).await
+}
+
+/// As the normal update, but downloads again even if the installed file is
+/// intact when refresh is set.
+pub(crate) async fn apply_with_refresh<T: Transport>(
+    engine: &TransferEngine<T>,
+    update: &ContentUpdate,
+    game_dir: &Path,
+    sources: Vec<String>,
+    cancel: CancellationToken,
+    refresh: bool,
+) -> Result<String, UpdateError> {
+    let mut request = install_request(update.kind, &update.latest, game_dir, sources)?;
+    if refresh {
+        request = request.force_refresh();
+    }
     let new_name = update
         .latest
         .install_file()

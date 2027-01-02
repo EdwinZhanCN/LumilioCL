@@ -8,7 +8,7 @@ use gpui_component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_component::{Icon, h_flex, v_flex};
 use lumilio_core::{Project, ProjectKind, environment};
 
-use super::{DetailIntent, ProjectDetailView, pill, spec_cell};
+use super::{DetailIntent, DetailState, ProjectDetailView, file_of, pill, spec_cell};
 use crate::assets::UiIcon;
 use crate::features::discover::model::{count_label, environment_label, parse_rfc3339, tag_label};
 use crate::key::Key;
@@ -21,7 +21,7 @@ use crate::{kit, tr};
 type Install = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// What the main button does.
-enum Primary {
+pub(super) enum Primary {
     /// Install (as a new game for a pack).
     Install,
     /// The game has it and a newer version fits.
@@ -29,14 +29,12 @@ enum Primary {
         file_name: String,
         version_id: String,
     },
-    /// The game has it: pick another version on the Versions tab.
-    SwitchVersion,
-    /// The game has it, and this is the Versions tab.
+    /// The game has it, and no newer version fits.
     Installed,
 }
 
 impl ProjectDetailView {
-    fn primary(&self, project: &Project) -> Primary {
+    pub(super) fn primary(&self, project: &Project) -> Primary {
         let Some(have) = self
             .target
             .as_ref()
@@ -49,25 +47,71 @@ impl ProjectDetailView {
                 file_name: have.file_name.clone(),
                 version_id: version.clone(),
             },
-            None if self.tab == 1 => Primary::Installed,
-            None => Primary::SwitchVersion,
+            None => Primary::Installed,
         }
     }
 
     // ia[discover]: 安装整合包 | 详情页主按钮「安装为新游戏」 | 新建游戏，完成后 toast 可“打开”
-    // ia[discover]: 详情页安装按钮 | 主按钮：安装 / 安装中 / 更新 / 切换版本（已装且在介绍页）/ 已安装（已装且在版本页） | 目标游戏已有的才出现后几种；「切换版本」带你去版本页
-    fn install_label(&self, project: &Project, primary: &Primary) -> String {
+    // ia[discover]: 详情页安装按钮 | 主按钮：安装 / 安装中 / 更新 / 已安装 | 目标游戏已有的才出现后几种；有更新时可以更新
+    pub(super) fn install_label(&self, project: &Project, primary: &Primary) -> String {
         if self.installing {
             return tr!("discover-installing").to_owned();
         }
         match (primary, project.kind, &self.target) {
             (Primary::Update { .. }, _, _) => tr!("discover-update").to_owned(),
-            (Primary::SwitchVersion, _, _) => tr!("project-switch-version").to_owned(),
             (Primary::Installed, _, _) => tr!("discover-installed").to_owned(),
             (_, ProjectKind::Modpack, _) => tr!("project-install-as-new-game").to_owned(),
             (_, _, Some(target)) => tr!("project-install-into", name = target.name.as_str()),
             (_, _, None) => tr!("discover-install").to_owned(),
         }
+    }
+
+    /// Reinstalling and changing version, for a project the target game has.
+    fn installed_menu(&self, project: &Project, cx: &mut Context<Self>) -> Vec<kit::MenuEntry> {
+        if self.target.is_none() || project.kind == ProjectKind::Modpack {
+            return Vec::new();
+        }
+        let Some(have) = self.installed.get(&project.id) else {
+            return Vec::new();
+        };
+        let current = match &self.state {
+            DetailState::Ready(detail) => detail
+                .versions
+                .iter()
+                .find(|version| version.id == have.version_id),
+            _ => None,
+        };
+        let reason = match current {
+            None => Some(tr!("project-reinstall-unavailable-help")),
+            Some(version) if file_of(version).is_none() => {
+                Some(tr!("project-reinstall-unavailable-help"))
+            }
+            Some(version) if !self.fits_target(project, version) => {
+                Some(tr!("project-reinstall-incompatible-help"))
+            }
+            Some(_) => None,
+        };
+        let handler = self.handler.clone();
+        let intent = DetailIntent::Reinstall {
+            file_name: have.file_name.clone(),
+            version_id: have.version_id.clone(),
+            title: self.title.to_string(),
+        };
+        // ia[discover]: 重新安装当前版本 | 详情页主按钮旁的下拉菜单「重新安装当前版本」 | 重新下载当前已装的版本并替换，禁用的文件保持禁用
+        let mut reinstall = kit::MenuEntry::new(tr!("project-reinstall"), move |window, cx| {
+            handler(intent.clone(), window, cx);
+        })
+        .disabled(self.installing);
+        if let Some(reason) = reason {
+            reinstall = reinstall.unavailable(reason);
+        }
+        let view = cx.entity().downgrade();
+        // ia[discover]: 切换已安装的版本 | 详情页主按钮旁的下拉菜单「切换版本」 | 打开版本页，保留当前筛选，在列表里选择另一版
+        let change = kit::MenuEntry::new(tr!("project-switch-version"), move |_, cx| {
+            let _ = view.update(cx, |view, cx| view.select_tab(1, cx));
+        })
+        .disabled(self.installing);
+        vec![reinstall, change]
     }
 
     pub(super) fn header(
@@ -89,7 +133,6 @@ impl ProjectDetailView {
         let install_label = label.clone();
         let handler = self.handler.clone();
         let title = self.title.to_string();
-        let view = cx.entity().downgrade();
         let install: Install = {
             let handler = handler.clone();
             let title = title.clone();
@@ -114,9 +157,6 @@ impl ProjectDetailView {
                     window,
                     cx,
                 ),
-                Primary::SwitchVersion => {
-                    let _ = view.update(cx, |view, cx| view.select_tab(1, cx));
-                }
                 Primary::Installed => {}
             })
         };
@@ -129,7 +169,8 @@ impl ProjectDetailView {
         if let Some(translate) = self.translate_key(cx) {
             actions = actions.secondary(translate);
         }
-        let actions = actions
+        let installed_menu = self.installed_menu(project, cx);
+        let mut actions = actions
             .primary(
                 crate::theme::clickable(
                     Key::new("detail-install")
@@ -169,6 +210,15 @@ impl ProjectDetailView {
                     });
                 }
             }));
+        if !installed_menu.is_empty() {
+            actions = actions.primary_menu(
+                Key::new("detail-installed-menu")
+                    .icon(Icon::new(UiIcon::Expand))
+                    .white()
+                    .tooltip(tr!("project-installed-actions")),
+                installed_menu,
+            );
+        }
 
         let body = colors.body;
         let updated =

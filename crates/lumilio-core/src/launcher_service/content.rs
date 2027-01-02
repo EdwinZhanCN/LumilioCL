@@ -149,6 +149,30 @@ impl<T: Transport + Clone> LauncherService<T> {
             .await
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub async fn reinstall_content(
+        &self,
+        instance_id: &str,
+        kind: ProjectKind,
+        file_name: &str,
+        source: &str,
+        project: &str,
+        version_id: &str,
+        cancel: CancellationToken,
+    ) -> Result<String, ServiceError> {
+        self.content
+            .reinstall_content(
+                instance_id,
+                kind,
+                file_name,
+                source,
+                project,
+                version_id,
+                cancel,
+            )
+            .await
+    }
+
     pub async fn content_sources(&self) -> Vec<ContentSourceInfo> {
         self.content.content_sources().await
     }

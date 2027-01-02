@@ -84,6 +84,25 @@ impl<T: Transport + Clone> LauncherService<T> {
                 )
                 .await
                 .map(|_| ()),
+            RetryAction::ReinstallContent {
+                instance,
+                kind,
+                file_name,
+                source,
+                project,
+                version_id,
+            } => self
+                .reinstall_content(
+                    &instance,
+                    kind,
+                    &file_name,
+                    &source,
+                    &project,
+                    &version_id,
+                    cancel,
+                )
+                .await
+                .map(|_| ()),
             RetryAction::CopyInstance {
                 source,
                 name,

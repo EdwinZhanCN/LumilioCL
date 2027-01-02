@@ -86,6 +86,64 @@ async fn switching_versions_replaces_the_file_keeps_it_disabled_and_never_clobbe
 }
 
 #[tokio::test]
+async fn reinstalling_downloads_again_and_keeps_the_current_file_if_it_fails() {
+    let world = world();
+    let record = world
+        .service
+        .create_instance("Mods", Some("1.0"), Loader::Fabric, Some("0.16.0"))
+        .await
+        .unwrap();
+    world
+        .net
+        .answer("/v2/project/cool/version", mod_version(&world));
+    let mods = world.service.layout.game(&record.id).join("mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    std::fs::write(mods.join("cool.jar"), b"a mod").unwrap();
+    let reinstall = |file: &'static str| {
+        world.service.reinstall_content(
+            &record.id,
+            ProjectKind::Mod,
+            file,
+            crate::content::discover::DEFAULT_SOURCE,
+            "cool",
+            "v1",
+            CancellationToken::new(),
+        )
+    };
+
+    std::fs::remove_file(world.server.join("cool.jar")).unwrap();
+    // A normal switch reuses an intact file; reinstalling asks for it again.
+    world
+        .service
+        .switch_content_version(
+            &record.id,
+            ProjectKind::Mod,
+            "cool.jar",
+            crate::content::discover::DEFAULT_SOURCE,
+            "cool",
+            "v1",
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert!(reinstall("cool.jar").await.is_err());
+    assert_eq!(std::fs::read(mods.join("cool.jar")).unwrap(), b"a mod");
+
+    std::fs::write(world.server.join("cool.jar"), b"a mod").unwrap();
+    assert_eq!(reinstall("cool.jar").await.unwrap(), "cool.jar");
+    assert_eq!(std::fs::read(mods.join("cool.jar")).unwrap(), b"a mod");
+
+    std::fs::rename(mods.join("cool.jar"), mods.join("cool.jar.disabled")).unwrap();
+    reinstall("cool.jar.disabled").await.unwrap();
+    assert!(!mods.join("cool.jar").exists());
+    assert_eq!(
+        std::fs::read(mods.join("cool.jar.disabled")).unwrap(),
+        b"a mod"
+    );
+    assert_eq!(std::fs::read_dir(&mods).unwrap().count(), 1);
+}
+
+#[tokio::test]
 async fn install_never_replaces_a_same_named_file_with_other_content() {
     let world = world();
     let record = world
