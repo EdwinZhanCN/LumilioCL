@@ -221,7 +221,7 @@ impl ProjectDetailView {
         kit::chip(channel_label(channel), Some(tone), colors)
     }
 
-    // ia[discover]: 版本筛选 | 版本页签顶部一行：发布渠道（正式 / 测试 / 早期）、加载器、添加游戏版本（可搜索），已选的游戏版本是可点掉的标签 | 列表即时过滤；从游戏页进入时默认筛到这个游戏的版本和加载器
+    // ia[discover]: 版本筛选 | 版本页签顶部一行：发布渠道（正式 / 测试 / 早期）、加载器、添加游戏版本（可搜索），已选的游戏版本是可点掉的标签 | 列表即时过滤；有当前游戏时默认筛到这个游戏的版本和加载器（整合包除外），可以清除或更改
     fn filter_bar(
         &mut self,
         detail: &ProjectDetail,

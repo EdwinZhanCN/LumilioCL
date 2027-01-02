@@ -256,7 +256,6 @@ fn each_tab_shows_its_own_content_and_versions_install_what_was_chosen(cx: &mut 
                 name: "Pack".to_owned(),
                 game_version: "1.21".to_owned(),
                 loader: Loader::Fabric,
-                from_game: false,
             }),
             cx,
         );
@@ -316,12 +315,11 @@ fn mount(
     (view, cx, seen)
 }
 
-fn game(from_game: bool) -> Option<InstallTarget> {
+fn game() -> Option<InstallTarget> {
     Some(InstallTarget {
         name: "Pack".to_owned(),
         game_version: "1.21".to_owned(),
         loader: Loader::Fabric,
-        from_game,
     })
 }
 
@@ -350,7 +348,7 @@ fn the_gallery_tab_only_exists_with_images(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn coming_from_a_game_starts_the_versions_filtered_to_it(cx: &mut TestAppContext) {
-    let (view, cx, _) = mount(cx, game(true), detail());
+    let (view, cx, _) = mount(cx, game(), detail());
     view.read_with(cx, |view, _| {
         assert_eq!(view.filters().game_versions, ["1.21"]);
         assert_eq!(view.filters().platforms, ["fabric"]);
@@ -359,16 +357,89 @@ fn coming_from_a_game_starts_the_versions_filtered_to_it(cx: &mut TestAppContext
     view.update(cx, |view, cx| {
         view.filter_versions(|filters| filters.game_versions.clear(), cx)
     });
-    view.update(cx, |view, cx| view.set_target(game(true), cx));
+    view.update(cx, |view, cx| view.set_target(game(), cx));
     view.read_with(cx, |view, _| {
         assert!(view.filters().game_versions.is_empty())
     });
 }
 
 #[gpui::test]
-fn plain_browsing_starts_the_versions_unfiltered(cx: &mut TestAppContext) {
-    let (view, cx, _) = mount(cx, game(false), detail());
+fn browsing_with_an_active_game_filters_the_versions_to_it(cx: &mut TestAppContext) {
+    let mut versions = detail();
+    let mut other_game = versions.versions[0].clone();
+    other_game.id = "v2".to_owned();
+    other_game.game_versions = vec!["1.20.1".to_owned()];
+    let mut other_loader = versions.versions[0].clone();
+    other_loader.id = "v3".to_owned();
+    other_loader.loaders = vec!["forge".to_owned()];
+    versions.versions.extend([other_game, other_loader]);
+
+    let (view, cx, _) = mount(cx, game(), versions);
+    view.update(cx, |view, cx| view.select_tab(1, cx));
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.filters().game_versions, ["1.21"]);
+        assert_eq!(view.filters().platforms, ["fabric"]);
+        let DetailState::Ready(detail) = view.state() else {
+            panic!("detail loaded");
+        };
+        let shown: Vec<_> = detail
+            .versions
+            .iter()
+            .filter(|version| view.filters().admits(version))
+            .map(|version| version.id.as_str())
+            .collect();
+        assert_eq!(shown, ["v1"]);
+    });
+
+    // Untouched defaults follow another active game.
+    let mut other = game().unwrap();
+    other.game_version = "1.20.1".to_owned();
+    other.loader = Loader::Forge;
+    view.update(cx, |view, cx| view.set_target(Some(other), cx));
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.filters().game_versions, ["1.20.1"]);
+        assert_eq!(view.filters().platforms, ["forge"]);
+    });
+
+    // The person can change and clear the filters; those choices stay.
+    view.update(cx, |view, cx| {
+        view.filter_versions(
+            |filters| {
+                filters.game_versions = vec!["1.21".to_owned()];
+                filters.platforms.clear();
+            },
+            cx,
+        );
+        view.select_tab(0, cx);
+        view.select_tab(1, cx);
+        view.set_target(game(), cx);
+    });
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.filters().game_versions, ["1.21"]);
+        assert!(view.filters().platforms.is_empty());
+    });
+    view.update(cx, |view, cx| {
+        view.filter_versions(|filters| filters.game_versions.clear(), cx);
+        view.set_state(DetailState::Ready(Box::new(detail())), cx);
+        view.set_target(None, cx);
+        view.set_target(game(), cx);
+    });
     view.read_with(cx, |view, _| assert!(!view.filters().active()));
+}
+
+#[gpui::test]
+fn no_active_game_or_a_modpack_starts_the_versions_unfiltered(cx: &mut TestAppContext) {
+    let mut pack = detail();
+    pack.project.kind = ProjectKind::Modpack;
+    let (view, cx, _) = mount(cx, game(), pack);
+    view.read_with(cx, |view, _| assert!(!view.filters().active()));
+    view.update(cx, |view, cx| {
+        view.set_target(None, cx);
+        view.set_state(DetailState::Ready(Box::new(detail())), cx);
+    });
+    view.read_with(cx, |view, _| assert!(!view.filters().active()));
+    assert!(cx.debug_bounds("detail-actions-primary-menu").is_none());
 }
 
 #[gpui::test]
@@ -381,7 +452,7 @@ fn an_installed_project_offers_switching_and_the_installed_version_is_marked(
     newer.number = "2".to_owned();
     newer.published = "2026-02-01T00:00:00Z".to_owned();
     two.versions.insert(0, newer);
-    let (view, cx, seen) = mount(cx, game(false), two);
+    let (view, cx, seen) = mount(cx, game(), two);
     view.update(cx, |view, cx| {
         let mut have = std::collections::BTreeMap::new();
         have.insert(
@@ -398,16 +469,64 @@ fn an_installed_project_offers_switching_and_the_installed_version_is_marked(
     cx.run_until_parked();
     view.update(cx, |view, cx| view.select_tab(0, cx));
     cx.run_until_parked();
-    // On the description the main button leads to the versions.
+    // The installed state offers no write through the main button.
     let main = cx.debug_bounds("detail-install").expect("the main button");
     cx.simulate_click(main.center(), gpui::Modifiers::none());
     cx.run_until_parked();
-    view.read_with(cx, |view, _| assert_eq!(view.tabs()[1], "版本"));
+    let label = |cx: &mut gpui::VisualTestContext| {
+        view.read_with(cx, |view, _| {
+            let DetailState::Ready(detail) = view.state() else {
+                panic!("detail loaded");
+            };
+            view.install_label(&detail.project, &view.primary(&detail.project))
+        })
+    };
+    assert_eq!(label(cx), "已安装");
+    assert!(cx.debug_bounds("detail-description").is_some());
+    assert!(seen.borrow().is_empty());
+
+    // The adjacent menu reinstalls exactly the installed version, not v2.
+    let choose = |cx: &mut gpui::VisualTestContext, entry: &'static str| {
+        let dropdown = cx
+            .debug_bounds("detail-actions-primary-menu")
+            .expect("installed actions");
+        cx.simulate_click(dropdown.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        let item = cx.debug_bounds(entry).expect("menu entry");
+        cx.simulate_click(item.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+    choose(cx, "menu-entry-0");
+    assert_eq!(
+        seen.borrow().as_slice(),
+        [DetailIntent::Reinstall {
+            file_name: "a.jar".to_owned(),
+            version_id: "v1".to_owned(),
+            title: "Cool".to_owned(),
+        }]
+    );
+
+    // Switching opens the versions without installing anything else.
+    choose(cx, "menu-entry-1");
     assert!(
         cx.debug_bounds("detail-versions").is_some(),
         "switch version goes to the list"
     );
-    assert!(seen.borrow().is_empty(), "nothing was installed by that");
+    assert_eq!(seen.borrow().len(), 1);
+
+    // An update remains the main action; an unknown current version cannot
+    // be reinstalled.
+    view.update(cx, |view, cx| {
+        let mut installed = view.installed.clone();
+        let have = installed.get_mut("P").unwrap();
+        have.version_id = "missing".to_owned();
+        have.update = Some("v2".to_owned());
+        view.set_installed(installed, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(label(cx), "更新");
+    choose(cx, "menu-entry-0");
+    assert_eq!(seen.borrow().len(), 1);
 }
 
 #[gpui::test]
@@ -535,6 +654,18 @@ fn a_project_opened_after_installed_is_known_sees_what_the_game_has(cx: &mut Tes
             "cool".into(),
             cx,
         )
+    });
+    opened.view.update(cx, |view, cx| {
+        let mut project = detail();
+        project.project.kind = ProjectKind::ResourcePack;
+        view.set_state(DetailState::Ready(Box::new(project)), cx);
+    });
+    opened.view.read_with(cx, |view, _| {
+        assert_eq!(view.filters().game_versions, ["1.21.1"]);
+        assert!(
+            view.filters().platforms.is_empty(),
+            "only mods filter by loader"
+        );
     });
     opened.view.read_with(cx, |view, _| {
         assert!(

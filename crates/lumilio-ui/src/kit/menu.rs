@@ -182,6 +182,8 @@ pub struct PageActions {
     pub id: &'static str,
     pub secondary: Option<Key>,
     pub primary: Option<Key>,
+    /// A dropdown directly after the primary action, for related commands.
+    primary_menu: Option<(Key, Vec<MenuEntry>)>,
     pub more: Vec<MenuEntry>,
 }
 
@@ -191,6 +193,7 @@ impl PageActions {
             id,
             secondary: None,
             primary: None,
+            primary_menu: None,
             more: Vec::new(),
         }
     }
@@ -205,16 +208,30 @@ impl PageActions {
         self
     }
 
+    pub fn primary_menu(mut self, key: Key, entries: Vec<MenuEntry>) -> Self {
+        self.primary_menu = Some((key, entries));
+        self
+    }
+
     pub fn more(mut self, entry: MenuEntry) -> Self {
         self.more.push(entry);
         self
     }
 
     pub fn render(self, colors: ShellColors) -> Option<AnyElement> {
-        if self.secondary.is_none() && self.primary.is_none() && self.more.is_empty() {
+        if self.secondary.is_none()
+            && self.primary.is_none()
+            && self.primary_menu.is_none()
+            && self.more.is_empty()
+        {
             return None;
         }
         let id = self.id;
+        let primary_menu = self.primary_menu.map(|(key, entries)| {
+            div()
+                .debug_selector(move || format!("{id}-primary-menu"))
+                .child(with_menu(key, entries, gpui::Anchor::TopRight, colors))
+        });
         let more = (!self.more.is_empty())
             .then(|| more_menu((id, 0usize), self.more, colors).into_any_element());
         Some(
@@ -224,6 +241,7 @@ impl PageActions {
                 .flex_none()
                 .children(self.secondary)
                 .children(self.primary)
+                .children(primary_menu)
                 .children(more)
                 .into_any_element(),
         )

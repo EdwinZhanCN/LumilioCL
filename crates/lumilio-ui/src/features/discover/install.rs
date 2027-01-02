@@ -76,6 +76,12 @@ impl Discover {
                         title,
                     } => page
                         .update_installed(kind, source, project, title, file_name, version_id, cx),
+                    DetailIntent::Reinstall {
+                        file_name,
+                        version_id,
+                        title,
+                    } => page
+                        .reinstall_content(kind, source, project, title, file_name, version_id, cx),
                     DetailIntent::Install { version_id, title } => {
                         page.install(kind, source, project, title, version_id, window, cx)
                     }
@@ -482,6 +488,74 @@ impl Discover {
                             )
                         },
                         tr!("project-update-failed", title = title.as_str()),
+                    ),
+                    cx,
+                );
+            },
+        );
+    }
+
+    /// Downloads the installed version again into the current target game.
+    #[expect(clippy::too_many_arguments, reason = "one reinstall's inputs")]
+    fn reinstall_content(
+        &mut self,
+        kind: ProjectKind,
+        source: String,
+        project: String,
+        title: String,
+        file_name: String,
+        version_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        if kind == ProjectKind::Modpack || self.state.installing.contains(&project) {
+            return;
+        }
+        let Some((instance, instance_name)) = self
+            .state
+            .target_game()
+            .map(|card| (card.id.clone(), card.name.clone()))
+        else {
+            return;
+        };
+        let Some(service) = self.worker.as_ref().map(|worker| worker.service().clone()) else {
+            return;
+        };
+        self.mark_installing(&project, true, cx);
+        let project_done = project.clone();
+        self.job(
+            cx,
+            true,
+            Some(Toast::info(tr!(
+                "project-reinstall-started",
+                title = title.as_str()
+            ))),
+            async move {
+                service
+                    .reinstall_content(
+                        &instance,
+                        kind,
+                        &file_name,
+                        &source,
+                        &project,
+                        &version_id,
+                        CancellationToken::new(),
+                    )
+                    .await
+            },
+            move |page, result, cx| {
+                page.installed_key = None;
+                page.mark_installing(&project_done, false, cx);
+                crate::toast::post(
+                    install_outcome(
+                        result,
+                        |file| {
+                            tr!(
+                                "project-reinstalled",
+                                file = file,
+                                instance = instance_name.as_str()
+                            )
+                        },
+                        tr!("project-reinstall-failed", title = title.as_str()),
                     ),
                     cx,
                 );

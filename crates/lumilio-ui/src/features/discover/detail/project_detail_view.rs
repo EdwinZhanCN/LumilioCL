@@ -33,6 +33,12 @@ pub enum DetailIntent {
         version_id: String,
         title: String,
     },
+    /// Download the installed version again and replace the current file.
+    Reinstall {
+        file_name: String,
+        version_id: String,
+        title: String,
+    },
     /// Translate the body; the answer goes to `set_translation` with `request`.
     Translate {
         source: String,
@@ -52,9 +58,6 @@ pub struct InstallTarget {
     pub name: String,
     pub game_version: String,
     pub loader: Loader,
-    /// Discover was opened from this game's Content tab: the versions list
-    /// starts filtered to it, as in the app.
-    pub from_game: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -122,8 +125,10 @@ pub struct ProjectDetailView {
     /// Modrinth's game version list, for showing versions as ranges.
     pub(super) game_tags: Vec<GameVersionTag>,
     pub(super) filters: VersionFilters,
-    /// The filters were started from the game once; the person's changes stay.
+    /// The filters were started from the game; the person's changes stay.
     pub(super) prefiltered: bool,
+    /// The person changed the game version or loader filters.
+    filters_customized: bool,
     /// The gallery image shown large.
     pub(super) viewer: Option<usize>,
     /// The game version picker of the versions list, made on first use.
@@ -152,6 +157,7 @@ impl ProjectDetailView {
             game_tags: Vec::new(),
             filters: VersionFilters::default(),
             prefiltered: false,
+            filters_customized: false,
             viewer: None,
             version_picker: None,
             translation: translation::DetailTranslation::default(),
@@ -170,13 +176,17 @@ impl ProjectDetailView {
         cx.notify();
     }
 
-    /// Starts the versions list from the game Discover was opened for: its
-    /// loader (for mods) and its game version.
+    /// Starts the versions list from the active game: its loader (for mods)
+    /// and its game version. A modpack installs as a new game, so it is not
+    /// narrowed to the active one.
     pub(super) fn prefilter(&mut self) {
         let (DetailState::Ready(detail), Some(target)) = (&self.state, &self.target) else {
             return;
         };
-        if self.prefiltered || !target.from_game {
+        if self.prefiltered
+            || self.filters_customized
+            || detail.project.kind == ProjectKind::Modpack
+        {
             return;
         }
         self.prefiltered = true;
@@ -189,7 +199,20 @@ impl ProjectDetailView {
     }
 
     pub fn set_target(&mut self, target: Option<InstallTarget>, cx: &mut Context<Self>) {
+        let changed = self
+            .target
+            .as_ref()
+            .map(|target| (&target.game_version, target.loader))
+            != target
+                .as_ref()
+                .map(|target| (&target.game_version, target.loader));
         self.target = target;
+        if changed && self.prefiltered && !self.filters_customized {
+            self.filters.game_versions.clear();
+            self.filters.platforms.clear();
+            self.filters.page = 0;
+            self.prefiltered = false;
+        }
         self.prefilter();
         cx.notify();
     }
@@ -265,7 +288,14 @@ impl ProjectDetailView {
         change: impl FnOnce(&mut VersionFilters),
         cx: &mut Context<Self>,
     ) {
+        let before = (
+            self.filters.game_versions.clone(),
+            self.filters.platforms.clone(),
+        );
         change(&mut self.filters);
+        if before.0 != self.filters.game_versions || before.1 != self.filters.platforms {
+            self.filters_customized = true;
+        }
         self.filters.page = 0;
         cx.notify();
     }

@@ -8,7 +8,7 @@
 | [全局导航](navigation.md) | 9 |
 | [首页](home.md) | 14 |
 | [游戏库](library.md) | 30 |
-| [发现](discover.md) | 28 |
+| [发现](discover.md) | 30 |
 | [动态](activity.md) | 11 |
 | [账户](accounts.md) | 27 |
 | [设置](settings.md) | 65 |

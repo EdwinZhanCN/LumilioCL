@@ -58,6 +58,15 @@ pub enum RetryAction {
         project: String,
         version_id: String,
     },
+    ReinstallContent {
+        instance: String,
+        kind: crate::content::discover::ProjectKind,
+        file_name: String,
+        #[serde(default = "default_source")]
+        source: String,
+        project: String,
+        version_id: String,
+    },
     CopyInstance {
         source: String,
         name: String,
